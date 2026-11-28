@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<meta name="app-build" content="20261120195628">
+<meta name="app-build" content="20261127211246">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>Gestão Operacional</title>
@@ -2754,8 +2754,8 @@ function saveCountCategory(catKey, btn) {
   var items = [], diffs = [], total = 0;
   rows.forEach(function(inp){
     var pid = inp.getAttribute("data-pid"), p = products[pid]; if (!p) return;
-    var q = parseFloat(inp.value); if (isNaN(q) || q < 0) q = 0;
     var sys = scopedStock[pid] ? scopedStock[pid].quantity : 0;
+    var q = countInputQty(inp, sys);
     var cost = p.cost || 0; total += q * cost;
     if (q > 0) items.push({productId:pid, productName:p.name, qty:q, unitCost:cost, value:q*cost});
     if (Math.abs(q - sys) > 1e-9) diffs.push({pid:pid, name:p.name, sys:sys, q:q});
@@ -2805,8 +2805,8 @@ function submitCount() {
   sheet.querySelectorAll(".cntQty").forEach(function(inp){
     var pid = inp.getAttribute("data-pid");
     var p = products[pid]; if (!p) return;
-    var q = parseFloat(inp.value); if (isNaN(q) || q < 0) q = 0;
     var sys = scopedStock[pid] ? scopedStock[pid].quantity : 0;
+    var q = countInputQty(inp, sys);
     var cost = p.cost || 0;
     if (q > 0 && !cost) noCost++;
     total += q * cost;
@@ -2964,16 +2964,34 @@ var ASK_SAVE_BUTTONS = {
     return {t: "Contagem de geladeira", b: '<div>' + ids.length + ' bebida(s) com números novos:</div><div class="ask-list">' + names.slice(0, 12).map(esc).join(", ") + (names.length > 12 ? "…" : "") + '</div>'};
   }
 };
+// campo de contagem: só conta o que a pessoa digitou; campo não mexido mantém o saldo atual do sistema
+function countInputQty(inp, sys) {
+  if (inp.dataset.dirty !== "1") return sys;
+  var v = String(inp.value).trim(); if (v === "") return sys;
+  var q = parseFloat(v.replace(",", ".")); return (isNaN(q) || q < 0) ? sys : q;
+}
+// saldo chegou depois de abrir a contagem: atualiza os campos ainda não mexidos
+function refreshCountSheet() {
+  if (!sheet || !sheet.querySelector || !sheet.querySelector(".cntQty")) return;
+  [].forEach.call(sheet.querySelectorAll(".cntQty"), function(inp){
+    if (inp.dataset.dirty === "1") return;
+    var pid = inp.getAttribute("data-pid"), p = products[pid]; if (!p) return;
+    var sys = scopedStock[pid] ? scopedStock[pid].quantity : 0;
+    if (String(inp.value) !== String(sys)) inp.value = sys;
+    var lab = sheet.querySelector('.cnt-sys[data-pid="' + pid + '"]');
+    if (lab && lab.firstChild && lab.firstChild.nodeType === 3) lab.firstChild.nodeValue = lab.firstChild.nodeValue.replace(/^Sistema: [^ ]+/, 'Sistema: ' + fmtQty(sys));
+  });
+}
 function countSummary(inputs, titulo) {
-  var lines = [], n = 0, venda = 0;
+  var lines = [], n = 0, venda = 0, zeros = [];
   [].forEach.call(inputs, function(inp){
     var pid = inp.getAttribute("data-pid"), p = products[pid]; if (!p) return;
-    var q = parseFloat(inp.value); if (isNaN(q) || q < 0) q = 0;
-    var sys = scopedStock[pid] ? scopedStock[pid].quantity : 0; if (Math.abs(q - sys) < 1e-9) return;
-    n++; if (q < sys) venda++;
+    var sys = scopedStock[pid] ? scopedStock[pid].quantity : 0, q = countInputQty(inp, sys); if (Math.abs(q - sys) < 1e-9) return;
+    n++; if (q < sys) venda++; if (q === 0) zeros.push(p.name);
     if (lines.length < 10) lines.push('<div class="ask-li">' + esc(p.name) + ': ' + fmtQty(sys) + ' → <b>' + fmtQty(q) + '</b> · ' + countDiffText(sys, q, p.unit || "un") + '</div>');
   });
-  return {t: titulo, b: n ? '<div>' + n + ' produto(s) com diferença. O saldo passa a ser o número contado e o anterior fica no histórico.</div>' + lines.join("") + (n > 10 ? '<div class="ask-li">+ ' + (n - 10) + ' produto(s)</div>' : '') : '<div>Nenhuma diferença em relação ao sistema.</div>'};
+  var zw = zeros.length >= 5 ? '<div class="ask-warn" style="background:var(--red-bg);border-color:var(--red);">🛑 <b>Atenção: ' + zeros.length + ' produto(s) vão ficar ZERADOS</b> (' + zeros.slice(0, 6).map(esc).join(", ") + (zeros.length > 6 ? "…" : "") + '). Se você não contou esses itens, toque em <b>Não, corrigir</b>.</div>' : '';
+  return {t: titulo, b: zw + (n ? '<div>' + n + ' produto(s) com diferença. O saldo passa a ser o número contado e o anterior fica no histórico.</div>' + lines.join("") + (n > 10 ? '<div class="ask-li">+ ' + (n - 10) + ' produto(s)</div>' : '') : '<div>Nenhuma diferença em relação ao sistema.</div>')};
 }
 document.addEventListener("click", function(ev){
   var b = ev.target.closest && ev.target.closest("button"); if (!b || b.disabled) return;
@@ -7294,6 +7312,7 @@ function subscribeScoped(route) {
       var m = {};
       snap.docs.forEach(function(d){ m[d.data().productId] = d.data(); });
       scopedStock = m;
+      refreshCountSheet();
       if (currentRoute===route) renderRoute();
     }));
   }
