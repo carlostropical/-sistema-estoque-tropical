@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<meta name="app-build" content="20261127211246">
+<meta name="app-build" content="20261127213239">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>Gestão Operacional</title>
@@ -1648,6 +1648,7 @@ function confOrigin(m) {
   if (m.kind === "devolucao_recebida") return "📦 Devolução recebida";
   if (m.kind === "devolucao_destino") return "📦 Destino da devolução";
   if (m.kind === "abastecimento_geladeira") return "🧊 Abastecimento da geladeira";
+  if (m.kind === "contagem_anulada") return "❌ Contagem anulada (erro corrigido)";
   return m.note ? m.note : "Entrada manual";
 }
 function loadConferencia() {
@@ -6315,6 +6316,7 @@ function repRows(type, r) {
 
 var MOV_KINDS = {entrada:"↓ Entrada", saida:"↑ Saída", perda:"⚠ Perda", ajuste:"📋 Ajuste de contagem"};
 function movKind(m) {
+  if (m.kind === "contagem_anulada") return "ajuste";
   if (m.kind === "contagem_venda") return "saida";
   if (m.kind === "contagem" || /^(Ajuste de contagem|Contagem parcial|Contagem do produzido)/.test(m.note || "")) return "ajuste";
   return m.type === "perda" ? "perda" : (m.type === "saida" ? "saida" : "entrada");
