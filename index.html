@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<meta name="app-build" content="20261127213239">
+<meta name="app-build" content="20261204232925">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>Gestão Operacional</title>
@@ -469,6 +469,12 @@
 .sd-row .btn { width:auto; margin:0; } .sd-row.sd-miss { background:var(--red-bg); color:var(--red); border-left:4px solid var(--red); } .sd-row.sd-miss .sd-day small { color:var(--red); }
 .sd-row.sd-click { cursor:pointer; } .sd-row.sd-click:active { background:var(--surface-2); }
 .sd-row.sd-fut { opacity:.5; } .sd-misscount { color:#fff; background:var(--red); border-radius:6px; padding:1px 7px; font-size:12px; margin-left:4px; } .sd-okcount { color:var(--green); font-size:12px; margin-left:4px; }
+.pp-table { border:1px solid var(--border); border-radius:10px; overflow:hidden; margin-bottom:10px; font-size:13px; }
+.pp-row { display:grid; grid-template-columns: 1fr 44px 44px 50px 78px; gap:6px; padding:6px 10px; border-top:1px solid var(--border); align-items:center; }
+.pp-row:first-child { border-top:0; } .pp-row span:not(:first-child) { text-align:right; } .pp-head { background:var(--surface-2); font-weight:700; font-size:12px; }
+.pp-row:has(> span:nth-child(4):last-child) { grid-template-columns: 1fr 50px 78px; }
+.pp-row:has(> span:nth-child(3):last-child) { grid-template-columns: 1fr 50px 78px; }
+.pp-row:has(> span:nth-child(2):last-child) { grid-template-columns: 1fr 70px; }
 </style>
 </head>
 <body class="locked">
@@ -5268,7 +5274,7 @@ function fetchNetworkCmv(month) {
   ]).then(function(r){
     var sales = 0, salesByStore = {}, salesDocs = {}, per = {};
     function ps(sid){ return per[sid] = per[sid] || {sales:0, enviado:0, devolvido:0, merc:0, mao:0}; }
-    r[0].docs.forEach(function(d){ var s = Object.assign({id:d.id}, d.data()); sales += s.amount||0; salesByStore[s.storeId] = (salesByStore[s.storeId]||0) + (s.amount||0);
+    r[0].docs.forEach(function(d){ var s = Object.assign({id:d.id}, d.data()); if (s.supersededBy) return; sales += s.amount||0; salesByStore[s.storeId] = (salesByStore[s.storeId]||0) + (s.amount||0);
       ps(s.storeId).sales += s.amount||0; (salesDocs[s.storeId] = salesDocs[s.storeId] || []).push(s); });
     r[3].docs.forEach(function(d){ var x = d.data(); if (x.pillar==="mercadoria") ps(x.storeId).merc += x.amount||0; if (x.pillar==="mao_de_obra") ps(x.storeId).mao += x.amount||0; });
     r[4].docs.forEach(function(d){ var s = d.data(); if (s.status === "cancelado") return;
@@ -5345,6 +5351,7 @@ function renderVendas() {
       html += '<div class="chart-wrap"><div class="chart-title">📊 Venda por dia (almoço + jantar) <small style="font-weight:500;color:var(--text-2);">· em verde os 3 dias de maior fluxo · toque no dia para ver separado</small></div>' + dailyChart(dmap, month) + '</div>' +
         '<div class="chart-wrap"><div class="chart-title">📅 Média por dia da semana</div>' + weekdayChart(monthSales) + '</div>';
     }
+    if (monthSales.some(function(s){ return s.source === "saipos"; })) html += '<button class="btn btn-secondary" id="bPdvProd" style="margin-top:4px;">🍽️ Produtos vendidos por período (Saipos)</button>';
     html += salesDaysHtml(monthSales, month, {editAttr: "data-editsale", canAdd: !isCentralStore});
   } else {
     var nc = networkCmvCache[month];
@@ -5395,6 +5402,7 @@ function renderVendas() {
   bindVendas(isCentralStore);
 }
 function bindVendas(isCentralStore) {
+  var bpp = document.getElementById("bPdvProd"); if (bpp) bpp.addEventListener("click", function(){ var mm = custosMonth; openPdvProducts(currentStoreId, mm + "-01", monthEnd(mm) < todayStr() ? monthEnd(mm) : todayStr()); });
   var add = document.getElementById("bAdd");
   if (add) add.addEventListener("click", function(){ openSaleForm(); });
   content.querySelectorAll("[data-sday]").forEach(function(r){ r.addEventListener("click", function(){ openSaleDayDetail(r.getAttribute("data-sday"), scopedSales); }); });
@@ -5428,11 +5436,72 @@ function openSaleDayDetail(date, list, after) {
       '<br><small style="color:var(--text-2);">' + (saleHasSplit(s) ? '☀️ ' + fmtMoney(s.amountLunch || 0) + ' · 🌙 ' + fmtMoney(s.amountDinner || 0) : 'sem divisão') + '</small></span><b>' + fmtMoney(s.amount) + '</b>' +
       (isDir ? '<button class="link-btn" data-sdedit="' + s.id + '">✏️</button>' : '') + '</div>';
   }).join("");
+  var pdvIds = arr.map(function(s){ return s.pdvDailyId; }).filter(Boolean);
+  if (pdvIds.length) h += '<div id="sddItems" class="loading-msg">Carregando produtos vendidos…</div>';
   h += '<button class="btn btn-secondary" id="sddClose">' + (after ? 'Voltar' : 'Fechar') + '</button>';
   openSheet(h);
+  if (pdvIds.length) Promise.all(pdvIds.map(function(id){ return db.doc("pdv_daily/" + id).get(); })).then(function(snaps){
+    var docs = snaps.filter(function(x){ return x.exists; }).map(function(x){ return x.data(); });
+    var el = document.getElementById("sddItems"); if (!el) return;
+    el.className = ""; el.innerHTML = pdvItemsHtml(pdvAggregate(docs), "");
+  }).catch(function(){ var el = document.getElementById("sddItems"); if (el) el.textContent = "Não foi possível carregar os produtos."; });
   document.getElementById("sddClose").addEventListener("click", function(){ if (after) after(); else closeSheet(); });
   sheet.querySelectorAll("[data-sdedit]").forEach(function(b){ b.addEventListener("click", function(){
     var s = arr.filter(function(x){ return x.id === b.getAttribute("data-sdedit"); })[0]; if (s) openSaleEdit(s, after); }); });
+}
+// ---------- Saipos: produtos vendidos e venda por período (almoço/jantar) ----------
+function pdvAggregate(docs) {
+  var A = {days: docs.length, net: 0, count: 0, lunch: {net: 0, count: 0}, dinner: {net: 0, count: 0}, noTime: {net: 0, count: 0}, byType: {}, items: {}};
+  docs.forEach(function(D){
+    A.net += D.net || 0; A.count += D.salesCount || 0;
+    ["lunch","dinner","noTime"].forEach(function(k){ if (D[k]) { A[k].net += D[k].net || 0; A[k].count += D[k].count || 0; } });
+    Object.keys(D.byType || {}).forEach(function(t){ var x = A.byType[t] = A.byType[t] || {count: 0, total: 0}; x.count += D.byType[t].count || 0; x.total += D.byType[t].total || 0; });
+    (D.items || []).forEach(function(it){
+      var k = (it.code || "") + "|" + String(it.name || "").toLowerCase();
+      var x = A.items[k] = A.items[k] || {code: it.code, name: it.name, qty: 0, qtyLunch: 0, qtyDinner: 0, total: 0};
+      x.qty += it.qty || 0; x.qtyLunch += it.qtyLunch || 0; x.qtyDinner += it.qtyDinner || 0; x.total += it.total || 0;
+    });
+  });
+  A.list = Object.keys(A.items).map(function(k){ return A.items[k]; });
+  return A;
+}
+function pdvItemsHtml(A, per) {
+  var q = function(it){ return per === "lunch" ? it.qtyLunch : per === "dinner" ? it.qtyDinner : it.qty; };
+  var list = A.list.filter(function(it){ return q(it) > 0; }).sort(function(a, b){ return q(b) - q(a) || b.total - a.total; });
+  var hasPer = A.lunch.count + A.dinner.count > 0;
+  var h = '<div class="stat-grid">' +
+    (hasPer ? '<div class="stat-box"><div class="num">' + fmtMoney(A.lunch.net) + '</div><div class="label">☀️ almoço · ' + A.lunch.count + ' venda(s)</div></div>' +
+      '<div class="stat-box"><div class="num">' + fmtMoney(A.dinner.net) + '</div><div class="label">🌙 jantar · ' + A.dinner.count + ' venda(s)</div></div>' : '') +
+    '<div class="stat-box"><div class="num">' + fmtMoney(A.net) + '</div><div class="label">total · ' + A.count + ' venda(s)</div></div>' +
+    '<div class="stat-box"><div class="num">' + fmtMoney(A.count ? A.net / A.count : 0) + '</div><div class="label">ticket médio</div></div></div>';
+  var types = Object.keys(A.byType);
+  if (types.length) h += '<div class="item-row" style="font-size:13px;">' + types.map(function(t){ return '<b>' + esc(t) + ':</b> ' + A.byType[t].count + ' · ' + fmtMoney(A.byType[t].total); }).join(" &nbsp;·&nbsp; ") + '</div>';
+  if (!hasPer && A.count) h += '<div class="item-row" style="font-size:12.5px;color:var(--text-2);">O Saipos não enviou o horário destas vendas, então não foi possível separar almoço e jantar.</div>';
+  h += '<div class="chart-title" style="margin-top:10px;">🍽️ Produtos vendidos (' + list.length + ')</div>';
+  h += list.length ? '<div class="pp-table"><div class="pp-row pp-head"><span>Produto</span>' + (hasPer && !per ? '<span>☀️</span><span>🌙</span>' : '') + '<span>Qtd</span>' + (per ? '' : '<span>R$</span>') + '</div>' +
+    list.map(function(it){ return '<div class="pp-row"><span>' + esc(it.name) + '</span>' + (hasPer && !per ? '<span>' + fmtQty(it.qtyLunch) + '</span><span>' + fmtQty(it.qtyDinner) + '</span>' : '') +
+      '<span><b>' + fmtQty(q(it)) + '</b></span>' + (per ? '' : '<span>' + fmtMoney(it.total) + '</span>') + '</div>'; }).join("") + '</div>'
+    : '<div class="topic-empty">Nenhum produto neste período.</div>';
+  return h;
+}
+function openPdvProducts(storeId, from, to, per) {
+  per = per || "";
+  openSheet('<h2>🍽️ Produtos vendidos · ' + esc(stores[storeId] ? stores[storeId].name : "") + '</h2><div class="sub">Dados do Saipos, atualizados todo dia às 5h30.</div>' +
+    '<div class="row2"><div class="field"><label>De</label><input type="date" id="ppFrom" value="' + from + '"></div><div class="field"><label>Até</label><input type="date" id="ppTo" value="' + to + '"></div></div>' +
+    '<div class="chip-scroll" style="display:flex;gap:8px;margin-bottom:10px;">' + [["", "Dia todo"], ["lunch", "☀️ Almoço"], ["dinner", "🌙 Jantar"]].map(function(x){
+      return '<div class="chip' + (per === x[0] ? ' selected' : '') + '" data-pper="' + x[0] + '">' + x[1] + '</div>'; }).join("") + '</div>' +
+    '<div id="ppBody" class="loading-msg">Carregando…</div><button class="btn btn-secondary" id="ppClose">Fechar</button>');
+  document.getElementById("ppClose").addEventListener("click", closeSheet);
+  function reopen(p){ openPdvProducts(storeId, document.getElementById("ppFrom").value || from, document.getElementById("ppTo").value || to, p === undefined ? per : p); }
+  document.getElementById("ppFrom").addEventListener("change", function(){ reopen(); });
+  document.getElementById("ppTo").addEventListener("change", function(){ reopen(); });
+  sheet.querySelectorAll("[data-pper]").forEach(function(c){ c.addEventListener("click", function(){ reopen(c.getAttribute("data-pper")); }); });
+  db.collection("pdv_daily").where("storeId", "==", storeId).get().then(function(snap){
+    var docs = snap.docs.map(function(d){ return d.data(); }).filter(function(D){ return D.date >= from && D.date <= to; });
+    var el = document.getElementById("ppBody"); if (!el) return;
+    el.className = ""; el.innerHTML = docs.length ? '<div style="font-size:12.5px;color:var(--text-2);margin-bottom:6px;">' + docs.length + ' dia(s) com vendas de ' + fmtDateShort(from) + ' a ' + fmtDateShort(to) + '</div>' + pdvItemsHtml(pdvAggregate(docs), per)
+      : '<div class="topic-empty">Nenhuma venda do Saipos neste período.</div>';
+  }).catch(function(err){ var el = document.getElementById("ppBody"); if (el) el.textContent = "Erro: " + errMsg(err); });
 }
 // lançamentos do mês, do dia 1 ao último; dias já passados sem venda ficam em vermelho
 function salesDaysHtml(list, month, opt) {
@@ -7324,7 +7393,7 @@ function subscribeScoped(route) {
       if (currentRoute==="painel") renderRoute();
     }));
     scopedUnsubs.push(db.collection("sales").where("storeId","==",storeId).orderBy("date","desc").limit(400).onSnapshot(function(snap){
-      scopedSales = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
+      scopedSales = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); }).filter(function(x){ return !x.supersededBy; });
       if (currentRoute==="painel") renderRoute();
     }));
     scopedUnsubs.push(db.collection("purchases").where("storeId","==",storeId).orderBy("date","desc").limit(200).onSnapshot(function(snap){
@@ -7389,7 +7458,7 @@ function subscribeScoped(route) {
     }));
   } else if (route === "vendas") {
     scopedUnsubs.push(db.collection("sales").where("storeId","==",storeId).orderBy("date","desc").limit(400).onSnapshot(function(snap){
-      scopedSales = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
+      scopedSales = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); }).filter(function(x){ return !x.supersededBy; });
       if (currentRoute==="vendas") renderRoute();
     }));
     scopedUnsubs.push(db.collection("purchases").where("storeId","==",storeId).orderBy("date","desc").limit(200).onSnapshot(function(snap){
