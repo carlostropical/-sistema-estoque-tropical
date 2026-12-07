@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<meta name="app-build" content="20261207200003">
+<meta name="app-build" content="20261207201149">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>Gestão Operacional</title>
@@ -475,6 +475,11 @@
 .pp-row:has(> span:nth-child(4):last-child) { grid-template-columns: 1fr 50px 78px; }
 .pp-row:has(> span:nth-child(3):last-child) { grid-template-columns: 1fr 50px 78px; }
 .pp-row:has(> span:nth-child(2):last-child) { grid-template-columns: 1fr 70px; }
+.wa-row { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 4px; } .wa-row small { color:var(--text-2); }
+.wa-btn { display:inline-block; padding:6px 10px; border-radius:16px; background:#25D366; color:#fff !important; font-weight:700; font-size:13px; text-decoration:none; }
+.wa-btn.off { background:var(--surface-2); color:var(--text-2) !important; font-weight:500; }
+.cb-store { border:1px solid var(--border); border-radius:12px; padding:10px 12px; margin-bottom:10px; background:var(--surface); }
+.cb-name { font-weight:800; margin-bottom:4px; } .cb-item { border-top:1px solid var(--border); padding-top:6px; margin-top:6px; font-size:13.5px; }
 </style>
 </head>
 <body class="locked">
@@ -2109,6 +2114,7 @@ function renderPainel() {
     last7.push({label: d.toLocaleDateString("pt-BR",{weekday:"short"}).replace(".",""), value: sum});
   }
   html += '<div class="chart-wrap"><div class="chart-title">Vendas — últimos 7 dias · ' + esc(storeName) + '</div>' + barChart(last7) + '</div>';
+  if (isManager()) html += '<button class="btn btn-secondary" id="bCobrar" style="margin:6px 0 10px;">📲 Cobrar equipe no WhatsApp</button>';
   html += '<div id="pedDash"></div>';
 
   if (expiringLots.length) {
@@ -2123,6 +2129,7 @@ function renderPainel() {
   }
   content.innerHTML = html;
   var lb = document.getElementById("lowBox"); if (lb) lb.addEventListener("click", openLowStockList);
+  var bc = document.getElementById("bCobrar"); if (bc) bc.addEventListener("click", openCobrarEquipe);
   renderPedidosDash();
 }
 // ---------- Painel: produtos mais pedidos e pedidos não entregues ----------
@@ -3666,6 +3673,8 @@ function openEmployeeForm(id) {
     (readOnly ? '<div class="sub" style="color:var(--amber);">Apenas a Diretoria pode editar ou excluir cadastros.</div>' : '') +
     '<div class="field"><label>Nome*</label><input type="text" id="eName" value="' + (e?esc(e.name):"") + '" ' + (readOnly?"disabled":"") + '></div>' +
     '<div class="field"><label>Função</label><select id="eRole" ' + (readOnly?"disabled":"") + '>' + ROLES.map(function(r){return '<option'+(e&&e.role===r?" selected":"")+'>'+r+'</option>';}).join("") + '</select></div>' +
+    '<div class="field"><label>📲 WhatsApp (com DDD)</label><input type="tel" inputmode="tel" id="eWhats" placeholder="Ex: 41 99999-8888" value="' + (e && e.whatsapp ? esc(fmtPhone(e.whatsapp)) : "") + '" ' + (readOnly?"disabled":"") + '></div>' +
+    (currentRole() === "Diretoria" ? '<label class="check-line" style="display:flex;gap:8px;align-items:center;margin:-4px 0 12px;font-size:13.5px;"><input type="checkbox" id="eSalesEdit" ' + (e && e.salesEdit ? 'checked' : '') + (readOnly ? ' disabled' : '') + '> 💵 Pode editar vendas (com senha e justificativa)</label>' : '') +
     '<input type="checkbox" id="eFridge" style="display:none;" ' + (e&&e.fridgeAccess?"checked":"") + '>' +
     '<div style="font-size:11.5px;color:var(--text-2);margin:-6px 0 12px 0;">🧊 Todos os funcionários podem fazer a Contagem de geladeira. A função <b>Contagem de Geladeira</b> dá acesso <b>somente</b> a esta tela.</div>' +
     '<div class="field"><label>Lojas vinculadas</label><div class="chip-group" id="eStores">' +
@@ -3692,7 +3701,10 @@ function openEmployeeForm(id) {
   document.getElementById("bSave").addEventListener("click", function(){
     var name = document.getElementById("eName").value.trim();
     if (!name) { showToast("Informe o nome"); return; }
-    var data = {name:name, role:document.getElementById("eRole").value, storeIds:selected, active:true, fridgeAccess: document.getElementById("eFridge").checked};
+    var wDigits = String(document.getElementById("eWhats").value || "").replace(/\D/g, "");
+    if (wDigits && (wDigits.length < 10 || wDigits.length > 13)) { showToast("WhatsApp inválido: use DDD + número"); return; }
+    var data = {name:name, role:document.getElementById("eRole").value, storeIds:selected, active:true, fridgeAccess: document.getElementById("eFridge").checked, whatsapp: wDigits};
+    var seEl = document.getElementById("eSalesEdit"); if (seEl) data.salesEdit = seEl.checked;
     // Acesso preenchido mas sem tocar em "Criar acesso"/"Redefinir senha": o Salvar também aplica.
     var accPwEl = document.getElementById("accPw"), accNewEl = document.getElementById("accNewPw");
     var pendLogin = accPwEl && accPwEl.value ? document.getElementById("accLogin").value.trim().toLowerCase() : null;
@@ -5448,7 +5460,7 @@ function saleHasSplit(s) { return s && (typeof s.amountLunch === "number" || typ
 // detalhe de um dia: almoço e jantar separados
 function openSaleDayDetail(date, list, after) {
   var arr = list.filter(function(s){ return s.date === date; }); if (!arr.length) return;
-  var L = 0, D = 0, N = 0, T = 0, isDir = currentRole() === "Diretoria";
+  var L = 0, D = 0, N = 0, T = 0, isDir = canEditSales();
   arr.forEach(function(s){ T += s.amount || 0; if (saleHasSplit(s)) { L += s.amountLunch || 0; D += s.amountDinner || 0; } else N += s.amount || 0; });
   function pct(v){ return T ? ' <small>(' + (v / T * 100).toFixed(0) + '%)</small>' : ''; }
   var h = '<h2>💵 Venda de ' + fmtDateShort(date) + ' · ' + WEEKDAYS[new Date(date + "T12:00:00").getDay()] + '</h2><div class="sub">' + esc(stores[arr[0].storeId] ? stores[arr[0].storeId].name : (arr[0].storeName || "")) + '</div>' +
@@ -5531,7 +5543,7 @@ function openPdvProducts(storeId, from, to, per) {
 // lançamentos do mês, do dia 1 ao último; dias já passados sem venda ficam em vermelho
 function salesDaysHtml(list, month, opt) {
   opt = opt || {};
-  var last = parseInt(monthEnd(month).slice(-2), 10), today = todayStr(), byDay = {}, miss = 0, isDir = currentRole() === "Diretoria";
+  var last = parseInt(monthEnd(month).slice(-2), 10), today = todayStr(), byDay = {}, miss = 0, isDir = canEditSales();
   list.forEach(function(s){ (byDay[s.date] = byDay[s.date] || []).push(s); });
   var rows = "";
   for (var d = 1; d <= last; d++) {
@@ -5541,7 +5553,7 @@ function salesDaysHtml(list, month, opt) {
       arr.forEach(function(s){
         rows += '<div class="sd-row sd-click" data-sday="' + ds + '">' + dayLbl + '<span class="sd-info">Venda do dia' + (s.source === "saipos" ? ' <span class="pdv-tag">Saipos</span>' : '') +
           '<small>' + (saleHasSplit(s) ? '☀️ ' + fmtMoney(s.amountLunch || 0) + ' · 🌙 ' + fmtMoney(s.amountDinner || 0) + ' · ' : '') +
-          (s.source === "saipos" ? (s.salesCount || 0) + ' venda(s) · sem taxa de serviço' : esc(s.employeeName || "")) + '</small></span>' +
+          (s.source === "saipos" ? (s.salesCount || 0) + ' venda(s) · sem taxa de serviço' : esc(s.employeeName || "")) + (s.editedAt ? ' · ✏️ alterada' : '') + '</small></span>' +
           '<b class="sd-val">' + fmtMoney(s.amount) + '</b>' + (isDir ? '<button class="link-btn" ' + opt.editAttr + '="' + s.id + '" title="Editar">✏️</button>' : '') + '</div>';
       });
     } else if (ds <= today) {
@@ -5609,17 +5621,35 @@ function openStoreSalesDetail(sid, month) {
   }); });
 }
 // Diretoria: editar ou excluir uma venda lançada
+function saleEditHistoryHtml(s) {
+  var e = s.edits || []; if (!e.length && !s.editedAt) return '';
+  if (!e.length) return '<div class="item-row" style="font-size:12.5px;">✏️ Alterada por ' + esc(s.editedBy || "") + ' em ' + fmtDate(s.editedAt) + (s.previousAmount !== undefined ? ' · antes ' + fmtMoney(s.previousAmount) : '') + '</div>';
+  return '<div class="chart-title" style="margin-top:6px;">🕘 Histórico de alterações</div>' + e.slice().reverse().map(function(x){
+    return '<div class="item-row" style="font-size:12.5px;"><b>' + esc(x.by || "") + '</b> · ' + fmtDate(x.at) + '<br>' + fmtMoney(x.from.amount) + ' → <b>' + fmtMoney(x.to.amount) + '</b>' +
+      (x.to.amountLunch !== null && x.to.amountLunch !== undefined ? ' (☀️ ' + fmtMoney(x.to.amountLunch) + ' · 🌙 ' + fmtMoney(x.to.amountDinner) + ')' : '') +
+      (x.from.date !== x.to.date ? ' · data ' + fmtDateShort(x.from.date) + ' → ' + fmtDateShort(x.to.date) : '') +
+      (x.reason ? '<br><i>“' + esc(x.reason) + '”</i>' : '') + '</div>';
+  }).join("");
+}
+function canEditSales() {
+  if (currentRole() === "Diretoria") return true;
+  var me = employees[currentEmployeeId]; return !!(me && me.salesEdit && me.active !== false && (currentRole() === "Gerência" || currentRole() === "Operador de Loja"));
+}
 function openSaleEdit(s, after) {
-  if (currentRole() !== "Diretoria") { showToast("Somente a Diretoria pode editar vendas"); return; }
+  if (!canEditSales()) { showToast("Seu usuário não tem permissão para editar vendas"); return; }
+  var isDirEd = currentRole() === "Diretoria";
   var h = '<h2>✏️ Editar venda</h2><div class="sub">' + esc(stores[s.storeId] ? stores[s.storeId].name : (s.storeName || "")) + (s.employeeName ? ' · lançada por ' + esc(s.employeeName) : '') + '</div>' +
-    (s.source === "saipos" ? '<div class="item-row" style="border-color:var(--amber);margin-bottom:10px;">⚠️ Venda vinda do Saipos. Se você alterar, a próxima sincronização pode trazer o valor do PDV de novo.</div>' : '') +
+    (s.source === "saipos" ? '<div class="item-row" style="border-color:var(--amber);margin-bottom:10px;">⚠️ Venda vinda do Saipos. Se você alterar, o valor corrigido fica valendo e o valor do Saipos continua guardado para conferência.</div>' : '') +
     '<div class="field"><label>Data</label><input type="date" id="seDate" value="' + esc(s.date || "") + '"></div>' +
     (saleHasSplit(s) ? '' : '<div class="item-row" style="margin-bottom:10px;font-size:13px;">Lançada sem divisão: <b>' + fmtMoney(s.amount) + '</b>. Informe almoço e jantar para separar.</div>') +
     '<div class="row2"><div class="field"><label>☀️ Venda almoço (R$)</label><input type="number" inputmode="decimal" id="seLunch" min="0" step="any" value="' + (saleHasSplit(s) ? (s.amountLunch || 0) : '') + '" placeholder="0,00"></div>' +
     '<div class="field"><label>🌙 Venda jantar (R$)</label><input type="number" inputmode="decimal" id="seDinner" min="0" step="any" value="' + (saleHasSplit(s) ? (s.amountDinner || 0) : '') + '" placeholder="0,00"></div></div>' +
     '<div class="total-line" style="margin-bottom:12px;"><span>Total do dia</span><span id="seTotal">' + fmtMoney(s.amount) + '</span></div>' +
+    '<div class="field"><label>Justificativa da alteração' + (isDirEd ? ' (opcional)' : '*') + '</label><textarea id="seReason" rows="2" placeholder="Ex: valor do jantar lançado errado; conferido com o caixa"></textarea></div>' +
+    (isDirEd ? '' : '<div class="field"><label>Sua senha*</label><input type="password" id="sePw" autocomplete="current-password" placeholder="Confirme com a sua senha"></div>') +
+    saleEditHistoryHtml(s) +
     '<button class="btn btn-primary" id="seSave">Salvar alteração</button>' +
-    '<button class="btn btn-secondary" id="seDel" style="color:var(--red);">🗑️ Excluir esta venda</button>' +
+    (isDirEd ? '<button class="btn btn-secondary" id="seDel" style="color:var(--red);">🗑️ Excluir esta venda</button>' : '') +
     '<button class="btn btn-secondary" id="seCancel">Cancelar</button>';
   openSheet(h);
   function done(msg){ showToast(msg); if (after) after(); else closeSheet(); networkCmvCache = {}; if (currentRoute === "vendas") renderVendas(); }
@@ -5631,14 +5661,26 @@ function openSaleEdit(s, after) {
     var typed = document.getElementById("seLunch").value !== "" || document.getElementById("seDinner").value !== "";
     var amount = typed ? Math.round((lunch + dinner) * 100) / 100 : s.amount;
     if (!(amount > 0) || !date || lunch < 0 || dinner < 0) { showToast("Informe data e valores válidos"); return; }
-    var upd = {date: date, amount: amount, editedAt: Date.now(), editedBy: currentEmployeeName, previousAmount: s.amount, previousDate: s.date};
+    var reason = document.getElementById("seReason").value.trim();
+    if (!isDirEd && reason.length < 5) { showToast("Escreva a justificativa da alteração"); return; }
+    var pwEl = document.getElementById("sePw"), pw = pwEl ? pwEl.value : "";
+    if (!isDirEd && !pw) { showToast("Confirme com a sua senha"); return; }
+    var now = Date.now();
+    var hist = (s.edits || []).concat([{at: now, byId: currentEmployeeId, by: currentEmployeeName, role: currentRole(), reason: reason,
+      from: {date: s.date, amount: s.amount, amountLunch: s.amountLunch === undefined ? null : s.amountLunch, amountDinner: s.amountDinner === undefined ? null : s.amountDinner},
+      to: {date: date, amount: amount, amountLunch: typed ? lunch : null, amountDinner: typed ? dinner : null}}]);
+    var upd = {date: date, amount: amount, editedAt: now, editedBy: currentEmployeeName, editReason: reason, previousAmount: s.amount, previousDate: s.date, edits: hist};
+    if (s.source === "saipos") upd.manualOverride = true;
     if (typed) { upd.amountLunch = lunch; upd.amountDinner = dinner; }
-    this.disabled = true;
-    db.doc("sales/" + s.id).update(upd)
-      .then(function(){ Object.assign(s, upd); done("Venda alterada"); })
-      .catch(function(err){ showToast("Erro: " + errMsg(err)); document.getElementById("seSave").disabled = false; });
+    var btn = this; btn.disabled = true; btn.textContent = "Conferindo…";
+    var me = employees[currentEmployeeId] || {};
+    (isDirEd ? Promise.resolve() : (me.login ? SB.auth.signIn(me.login, pw) : Promise.reject(new Error("Usuário sem login cadastrado"))).catch(function(){ throw new Error("Senha incorreta"); }))
+      .then(function(){ return db.doc("sales/" + s.id).update(upd); })
+      .then(function(){ Object.assign(s, upd); done("✅ Venda alterada · registrada no histórico"); })
+      .catch(function(err){ showToast(errMsg(err)); btn.disabled = false; btn.textContent = "Salvar alteração"; });
   });
-  document.getElementById("seDel").addEventListener("click", function(){
+  var delBtn = document.getElementById("seDel");
+  if (delBtn) delBtn.addEventListener("click", function(){
     if (!confirm("Excluir a venda de " + fmtDateShort(s.date) + " (" + fmtMoney(s.amount) + ")? Não dá para desfazer.")) return;
     db.doc("sales/" + s.id).delete().then(function(){
       var nc = networkCmvCache[custosMonth]; if (nc && nc.salesDocs && nc.salesDocs[s.storeId]) nc.salesDocs[s.storeId] = nc.salesDocs[s.storeId].filter(function(x){ return x.id !== s.id; });
@@ -5649,7 +5691,9 @@ function openSaleEdit(s, after) {
 function openSaleForm(dateStr) {
   if (!requireRole(["Gerência","Diretoria"])) return;
   if (typeof dateStr !== "string") dateStr = todayStr();
+  var saiposStore = scopedSales.some(function(x){ return x.source === "saipos" && x.storeId === currentStoreId; });
   var html = '<h2>Lançar venda</h2>' +
+    (saiposStore ? '<div class="item-row" style="border-color:var(--amber);margin-bottom:10px;font-size:13px;">ℹ️ ' + esc(stores[currentStoreId].name) + ' recebe as vendas do <b>Saipos</b> automaticamente. Lançamento manual de um dia que já veio do Saipos não soma: para corrigir, toque no dia e use <b>✏️</b>.</div>' : '') +
     '<div class="field"><label>Data</label><input type="date" id="sDate" value="' + dateStr + '"></div>' +
     '<div class="row2"><div class="field"><label>☀️ Venda almoço (R$)</label><input type="number" inputmode="decimal" id="sLunch" min="0" step="any" placeholder="0,00"></div>' +
     '<div class="field"><label>🌙 Venda jantar (R$)</label><input type="number" inputmode="decimal" id="sDinner" min="0" step="any" placeholder="0,00"></div></div>' +
@@ -5913,7 +5957,10 @@ function openAlertsPanel() {
   var h = '<h2>🔔 Avisos</h2>';
   var row = function(t){ var late = taskLate(t); return '<div class="topic-row" data-gotask="' + t.id + '" data-gstore="' + t.storeId + '" style="' + (late ? 'border-left:4px solid var(--red);' : '') + '"><span><b>' + (t.kind === "rotina" ? '🔁 ' : '') + esc(t.title) + '</b><small>🏬 ' + esc(t.storeName || "") + (taskWhen(t) ? ' · ⏰ ' + esc(taskWhen(t)) : '') + ' · 👤 ' + esc(taskWho(t)) + '</small></span><b style="color:' + (late ? 'var(--red)' : 'var(--text-2)') + ';font-size:12px;">' + (late ? 'ATRASADA' : 'pendente') + '</b></div>'; };
   h += '<div class="chart-title">📋 Suas tarefas</div>' + (alertState.tasks.length ? alertState.tasks.map(row).join("") : '<div class="topic-empty">Nenhuma tarefa pendente para você. 👏</div>');
-  if (isManager()) h += '<div class="chart-title" style="margin-top:14px;">⏰ Atrasadas nas lojas</div>' + (alertState.late.length ? alertState.late.map(row).join("") : '<div class="topic-empty">Nenhuma tarefa atrasada.</div>');
+  if (isManager()) h += '<div class="chart-title" style="margin-top:14px;">⏰ Atrasadas nas lojas</div>' + (alertState.late.length ? alertState.late.map(function(t){
+      return row(t) + waButtonsHtml(taskPeople(t), "Olá {nome}! A tarefa *" + (t.title || "") + "* da " + (t.storeName || "loja") + " está atrasada. Por favor, faça e marque como feita no sistema: " + APP_URL);
+    }).join("") : '<div class="topic-empty">Nenhuma tarefa atrasada.</div>') +
+    '<button class="btn btn-secondary" id="alCobrar" style="margin-top:8px;">📲 Cobrar equipe (contagens e geladeira)</button>';
   if (stockAlertRole()) {
     h += '<div class="chart-title" style="margin-top:14px;">🛒 Comprar para o Estoque Central</div>';
     h += alertState.compra.length ? alertState.compra.slice(0, 8).map(function(x){
@@ -5925,10 +5972,81 @@ function openAlertsPanel() {
   openSheet(h);
   document.getElementById("alClose").addEventListener("click", closeSheet);
   var ac = document.getElementById("alCompra"); if (ac) ac.addEventListener("click", openShoppingList);
+  var alc = document.getElementById("alCobrar"); if (alc) alc.addEventListener("click", openCobrarEquipe);
   sheet.querySelectorAll("[data-gotask]").forEach(function(r){ r.addEventListener("click", function(){
     var tid = r.getAttribute("data-gotask"); closeSheet();
     db.doc("tasks/" + tid).get().then(function(d){ if (!d.exists) return; scopedTasks[tid] = d.data(); openTaskDetail(tid); });
   }); });
+}
+// ---------- WhatsApp gratuito: abre a conversa com a mensagem pronta (a pessoa só toca em Enviar) ----------
+var APP_URL = "https://estoque-tropical.pages.dev";
+function fmtPhone(d) { d = String(d || "").replace(/\D/g, ""); if (d.length > 11 && d.indexOf("55") === 0) d = d.slice(2);
+  return d.length === 11 ? d.slice(0, 2) + " " + d.slice(2, 7) + "-" + d.slice(7) : d.length === 10 ? d.slice(0, 2) + " " + d.slice(2, 6) + "-" + d.slice(6) : d; }
+function waNumber(d) { d = String(d || "").replace(/\D/g, ""); if (!d) return ""; return (d.length <= 11 ? "55" : "") + d; }
+function waButtonsHtml(people, msg) {
+  if (!people.length) return '<div class="wa-row"><small>Ninguém responsável cadastrado para esta loja.</small></div>';
+  return '<div class="wa-row">' + people.map(function(e){
+    var first = String(e.name || "").split(" ")[0]; first = first.charAt(0) + first.slice(1).toLowerCase();
+    if (!e.whatsapp) return '<span class="wa-btn off" title="Cadastre o WhatsApp em Funcionários">' + esc(first) + ' · sem WhatsApp</span>';
+    var url = "https://wa.me/" + waNumber(e.whatsapp) + "?text=" + encodeURIComponent(msg.replace("{nome}", first));
+    return '<a class="wa-btn" href="' + url + '" target="_blank" rel="noopener">📲 ' + esc(first) + '</a>';
+  }).join("") + '</div>';
+}
+function taskPeople(t) {
+  var ids = (t.assigneeIds || []).filter(function(id){ return employees[id]; });
+  if (ids.length) return ids.map(function(id){ return employees[id]; });
+  return storePeople(t.storeId, t.role ? [t.role] : null);
+}
+function storePeople(sid, roles) {
+  var central = stores[sid] && stores[sid].isCentral;
+  roles = roles || (central ? ["Operador de Estoque", "Gerência"] : ["Operador de Loja", "Gerência", "Contagem de Geladeira"]);
+  return Object.keys(employees).map(function(id){ return Object.assign({id: id}, employees[id]); }).filter(function(e){
+    return e.active !== false && roles.indexOf(e.role) !== -1 && (e.storeIds || []).indexOf(sid) !== -1;
+  }).sort(function(a, b){ return (b.whatsapp ? 1 : 0) - (a.whatsapp ? 1 : 0) || String(a.name).localeCompare(String(b.name), "pt-BR"); });
+}
+function openCobrarEquipe() {
+  if (!isManager()) return;
+  openSheet('<h2>📲 Cobrar equipe</h2><div class="loading-msg">Verificando as lojas…</div>');
+  var hoje = todayStr(), d30 = new Date(Date.now() - 30 * 86400000 - 3 * 3600000).toISOString().slice(0, 10);
+  Promise.all([
+    db.collection("counts").where("date", ">=", d30).get(),
+    db.collection("fridge").where("date", ">=", d30).get(),
+    db.collection("orders").where("status", "==", "pendente").get()
+  ]).then(function(r){
+    var lastCount = {}, countToday = {}, fridgeUsed = {}, fridgeToday = {};
+    r[0].docs.forEach(function(d){ var c = d.data(); if (c.voided) return; if ((c.date || "") > (lastCount[c.storeId] || "")) lastCount[c.storeId] = c.date; if (c.date === hoje) countToday[c.storeId] = 1; });
+    r[1].docs.forEach(function(d){ var f = d.data(); fridgeUsed[f.storeId] = 1; if (f.date === hoje) fridgeToday[f.storeId] = 1; });
+    var ontem = new Date(Date.now() - 27 * 3600000).toISOString().slice(0, 10);
+    var pend = r[2].docs.map(function(d){ return d.data(); }).filter(function(o){ return (o.orderDate || hoje) < ontem || (o.deliveryDate && o.deliveryDate < hoje); });
+    var h = '<h2>📲 Cobrar equipe</h2><div class="sub">Toque no nome para abrir o WhatsApp com a mensagem pronta; é só conferir e enviar. Sem custo.</div>';
+    var n = 0;
+    storeOrder.forEach(function(sid){
+      var st = stores[sid]; if (!st) return;
+      var items = [];
+      if (!countToday[sid]) items.push({t: "📋 Contagem de estoque não feita hoje" + (lastCount[sid] ? " · última " + fmtDateShort(lastCount[sid]) : " · nenhuma nos últimos 30 dias"),
+        m: "Olá {nome}! A contagem de estoque da " + st.name + " não foi feita hoje" + (lastCount[sid] ? " (a última foi em " + fmtDateShort(lastCount[sid]) + ")" : "") + ". Por favor, faça a contagem e toque em *Salvar* no sistema: " + APP_URL});
+      if (!st.isCentral && fridgeUsed[sid] && !fridgeToday[sid]) items.push({t: "🧊 Geladeira de hoje não salva",
+        m: "Olá {nome}! A contagem de geladeira da " + st.name + " de hoje ainda não foi salva. Conte, informe o abastecido e toque em *💾 Salvar contagem*: " + APP_URL});
+      if (st.isCentral && pend.length) {
+        var lojas = pend.map(function(o){ return o.storeName; }).filter(function(v, i, a){ return v && a.indexOf(v) === i; });
+        items.push({t: "📦 " + pend.length + " pedido(s) das lojas pendentes há mais de 1 dia (" + lojas.join(", ") + ")",
+          m: "Olá {nome}! Há " + pend.length + " pedido(s) das lojas pendentes há mais de 1 dia (" + lojas.join(", ") + "). Por favor, registre o envio ou cancele no sistema: " + APP_URL});
+      }
+      if (!items.length) return;
+      n += items.length;
+      var people = storePeople(sid);
+      h += '<div class="cb-store"><div class="cb-name">🏬 ' + esc(st.name) + '</div>' + items.map(function(it){
+        return '<div class="cb-item"><div>' + esc(it.t) + '</div>' + waButtonsHtml(people, it.m) + '</div>';
+      }).join("") + '</div>';
+    });
+    if (!n) h += '<div class="topic-empty">✅ Tudo em dia: contagens e geladeiras de hoje feitas, sem pedidos atrasados.</div>';
+    var semZap = Object.keys(employees).filter(function(id){ var e = employees[id]; return e.active !== false && !e.whatsapp && e.role !== "Diretoria"; }).length;
+    if (semZap) h += '<div class="item-row" style="font-size:12.5px;margin-top:8px;">ℹ️ ' + semZap + ' funcionário(s) sem WhatsApp cadastrado. Cadastre em <b>Funcionários</b> (campo 📲 WhatsApp).</div>';
+    h += '<button class="btn btn-secondary" id="cbClose" style="margin-top:10px;">Fechar</button>';
+    openSheet(h);
+    document.getElementById("cbClose").addEventListener("click", closeSheet);
+  }).catch(function(err){ openSheet('<h2>📲 Cobrar equipe</h2><div class="empty-state">Erro: ' + esc(errMsg(err)) + '</div><button class="btn btn-secondary" id="cbClose">Fechar</button>');
+    document.getElementById("cbClose").addEventListener("click", closeSheet); });
 }
 function openShoppingList() {
   var l = alertState.compra;
