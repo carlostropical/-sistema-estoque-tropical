@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<meta name="app-build" content="20261204232925">
+<meta name="app-build" content="20261207200003">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>Gestão Operacional</title>
@@ -2136,7 +2136,8 @@ function loadPedidosDash() {
   pedDash.key = key; pedDash.loading = true; pedDash.data = null;
   Promise.all([
     db.collection("orders").where("createdAt", ">=", since).get(),
-    db.collection("shipments").where("sentAt", ">=", since - 2 * 86400000).get()
+    db.collection("shipments").where("sentAt", ">=", since - 2 * 86400000).get(),
+    db.collection("pdv_daily").where("date", ">=", new Date(since - 3 * 3600000).toISOString().slice(0, 10)).get().catch(function(){ return {docs: []}; })
   ]).then(function(r){
     if (pedDash.key !== key) return;
     var sc = pedDashScope();
@@ -2165,7 +2166,17 @@ function loadPedidosDash() {
       });
     });
     var nome = function(x){ return products[x.pid] ? products[x.pid].name : (x.name || "Produto"); };
+    // vendas do Saipos (lojas integradas): top 10 mais vendidos
+    var pdv = r[2].docs.map(function(d){ return d.data(); }).filter(function(D){ return D.storeId && (sc.central || D.storeId === sid); });
+    var pdvTop = null;
+    if (pdv.length) {
+      var A = pdvAggregate(pdv);
+      pdvTop = {days: pdv.length, net: A.net, count: A.count, lunch: A.lunch, dinner: A.dinner,
+        list: A.list.sort(function(a, b){ return b.qty - a.qty || b.total - a.total; }).slice(0, 10),
+        stores: pdv.map(function(D){ return D.storeName; }).filter(function(v, i, a){ return v && a.indexOf(v) === i; })};
+    }
     pedDash.data = {
+      pdvTop: pdvTop,
       nOrders: orders.length,
       top: Object.keys(top).map(function(k){ var x = top[k]; x.name = nome(x); return x; }).sort(function(a,b){ return b.pedidos - a.pedidos || b.qty - a.qty; }).slice(0, 10),
       falta: Object.keys(falta).map(function(k){ var x = falta[k]; x.name = nome(x); return x; }).sort(function(a,b){ return b.falta - a.falta || b.pedidos - a.pedidos; }).slice(0, 5)
@@ -2185,7 +2196,21 @@ function renderPedidosDash() {
   if (d.error) { box.innerHTML = '<div class="chart-wrap">' + head + '<div class="empty-state">Erro ao carregar: ' + esc(d.error) + '</div></div>'; bindPd(); return; }
   var maxQ = d.top.length ? d.top[0].pedidos : 1, maxF = d.falta.length ? d.falta[0].falta : 1;
   var lojas = function(x){ var l = Object.keys(x.lojas); return sc.central && l.length ? ' · ' + esc(l.length > 2 ? l.length + ' lojas' : l.join(", ")) : ''; };
-  var h = '<div class="chart-wrap">' + head + '<div class="sub" style="font-size:12px;color:var(--text-2);margin:4px 0 10px;">' + d.nOrders + ' pedido(s) no período (cancelados não entram).</div>' +
+  var h = '';
+  if (d.pdvTop) {
+    var T = d.pdvTop, maxV = T.list.length ? T.list[0].qty : 1, hasPer = T.lunch.count + T.dinner.count > 0;
+    h += '<div class="chart-wrap"><div class="chart-title">🍽️ Top 10 mais vendidos · Saipos' + (sc.central ? ' (' + esc(T.stores.join(", ")) + ')' : '') + '</div>' +
+      '<div class="sub" style="font-size:11.5px;color:var(--text-2);margin:-4px 0 8px;">Últimos ' + pedDash.dias + ' dias · ' + T.count + ' vendas · ' + fmtMoney(T.net) +
+      (hasPer ? ' (☀️ ' + fmtMoney(T.lunch.net) + ' · 🌙 ' + fmtMoney(T.dinner.net) + ')' : '') + '. Atualiza a cada minuto.</div>';
+    h += T.list.length ? T.list.map(function(x, i){
+      return '<div class="pd-row"><span class="pd-n">' + (i + 1) + '</span><div class="pd-body"><div class="pd-name">' + esc(x.name) + '</div>' +
+        '<div class="pd-bar"><i style="width:' + (x.qty / maxV * 100).toFixed(1) + '%"></i></div>' +
+        '<div class="pd-sub">' + (hasPer ? '☀️ ' + fmtQty(x.qtyLunch) + ' · 🌙 ' + fmtQty(x.qtyDinner) + ' · ' : '') + fmtMoney(x.total) + '</div></div>' +
+        '<div class="pd-val pd-two"><b>' + fmtQty(x.qty) + '</b> <small>vendidos</small></div></div>';
+    }).join("") : '<div class="empty-state" style="padding:14px;">Nenhuma venda no período.</div>';
+    h += '</div>';
+  }
+  h += '<div class="chart-wrap">' + head + '<div class="sub" style="font-size:12px;color:var(--text-2);margin:4px 0 10px;">' + d.nOrders + ' pedido(s) no período (cancelados não entram).</div>' +
     '<div class="chart-title">🏆 Top 10 produtos pedidos mais vezes</div>' +
     '<div class="sub" style="font-size:11.5px;color:var(--text-2);margin:-4px 0 8px;">Ordem pelo número de pedidos em que o produto apareceu; ao lado, a quantidade total pedida.</div>';
   h += d.top.length ? d.top.map(function(x, i){
